@@ -471,7 +471,9 @@ describe('cache notifications', () => {
     expect(response.status).toBe(200);
     expect(response.text).toBe(sse);
     expect(Telegram.send).toHaveBeenCalledTimes(1);
-    expect(Telegram.send.mock.calls[0][0]).toContain('Cache read 0: new chat');
+    expect(Telegram.send.mock.calls[0][0]).toContain('Cache read 0: chat baru');
+    // The account that paid for the request is the first thing to look at.
+    expect(Telegram.send.mock.calls[0][0]).toContain('Akun: Account 1 [aktif]');
   });
 
   it('silences cache messages for a model listed in the Telegram settings', async () => {
@@ -532,7 +534,8 @@ describe('cache notifications', () => {
 
     expect(Telegram.send).toHaveBeenCalledTimes(1);
     expect(Telegram.send.mock.calls[0][0]).toContain('CACHE BREAK');
-    expect(Telegram.send.mock.calls[0][0]).toContain('Previous cache_read: 40000');
+    expect(Telegram.send.mock.calls[0][0]).toContain('sebelumnya 40.000');
+    expect(Telegram.send.mock.calls[0][0]).toContain('Akun: Account 1 [aktif]');
   });
 
   it('notifies a zero cache read in a non-streaming body', async () => {
@@ -554,7 +557,9 @@ describe('cache notifications', () => {
     expect(response.status).toBe(200);
     expect(response.body.id).toBe('msg_1');
     expect(Telegram.send).toHaveBeenCalledTimes(1);
-    expect(Telegram.send.mock.calls[0][0]).toContain('Cache read 0: new chat');
+    expect(Telegram.send.mock.calls[0][0]).toContain('Cache read 0: chat baru');
+    // The account that paid for the request is the first thing to look at.
+    expect(Telegram.send.mock.calls[0][0]).toContain('Akun: Account 1 [aktif]');
   });
 
   it('forwards an unparsable body untouched and says nothing', async () => {

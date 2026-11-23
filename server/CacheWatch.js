@@ -1,6 +1,8 @@
 const crypto = require('crypto');
 const Logger = require('./Logger');
 const Telegram = require('./Telegram');
+const Usage = require('./Usage');
+const wib = require('./wib');
 const { conversationSeed } = require('./cloaking');
 
 // A chat that has not been seen for a day is over as far as cache diagnostics
@@ -63,27 +65,70 @@ const chatIdFor = (headers, body) => {
   return `seed:${sha256(seedSource).slice(0, 12)}`;
 };
 
-const labelFor = (kind) => {
-  if (kind === 'break') return 'CACHE BREAK';
-  if (kind === 'miss') return 'no cache hit yet';
-  return 'new chat';
+const labelFor = (kind) => (kind === 'miss' ? 'belum ada cache hit' : 'chat baru');
+
+// What actually changed between the cached prefix and the current request. Only
+// the parts that make up conversationSeed are hashed, because those are the
+// parts Anthropic caches; naming the wrong one would send you editing a prompt
+// that was never the problem.
+//
+// Hashes, not the values themselves: a system prompt can be a hundred
+// kilobytes, and retaining 1000 of them to answer one diagnostic question would
+// cost more than the feature is worth.
+const seedParts = (body) => {
+  const first = Array.isArray(body?.messages) ? body.messages[0] : null;
+  const hash = (value) => (value === null || value === undefined ? '' : sha256(JSON.stringify(value)));
+  return [hash(body?.model), hash(body?.system), hash(first ?? null)];
 };
 
-const describe = ({ kind, chatId, model, requestNumber, input, cacheWrite, output, previousCacheRead, prefixChanged, at }) => {
+const PREFIX_PART_NAMES = ['model', 'system', 'pesan pertama'];
+
+const prefixDiff = (previousParts, currentParts) => {
+  if (!Array.isArray(previousParts) || !Array.isArray(currentParts)) return [];
+  return PREFIX_PART_NAMES.filter((name, index) => previousParts[index] !== currentParts[index]);
+};
+
+// Token counts are the diagnostic: 14251 and 14301 mean different things, so
+// they are grouped rather than rounded to "14.3k".
+const count = (value) => {
+  if (value === null || value === undefined) return '?';
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '?';
+  return String(number).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+};
+
+/**
+ * One message per event, in the same shape as the limit alerts: a headline that
+ * says what happened, then the account it happened to. The account is the whole
+ * point — a break on the wrong account is a different problem — and the fields
+ * that do not help diagnose a cache miss (output length, a zero read repeated
+ * three times) are left out.
+ */
+const describe = ({
+  kind, chatId, model, account, requestNumber,
+  input, cacheWrite, previousCacheRead, changedParts, idleMs, at
+}) => {
+  const reason = changedParts.length ? ` (${changedParts.join(', ')} berubah)` : '';
+  const headline = kind === 'break'
+    ? `⚠ CACHE BREAK${reason}`
+    : `Cache read 0: ${labelFor(kind)}`;
   const lines = [
-    `Cache read 0: ${labelFor(kind)}`,
-    `Chat: ${chatId}`,
+    headline,
+    account ? Usage.accountTitle(account, account.active === true) : 'Akun: tidak diketahui',
     `Model: ${model}`,
-    `Request: #${requestNumber}`,
-    `Tokens: input=${input}, cache_read=0, cache_write=${cacheWrite}, output=${output === null ? '?' : output}`
+    `Token: input ${count(input)} · cache write ${count(cacheWrite)}`
   ];
   if (kind === 'break' && previousCacheRead > 0) {
-    lines.push(`Previous cache_read: ${previousCacheRead}`);
+    lines[3] += ` · sebelumnya ${count(previousCacheRead)}`;
   }
-  if (prefixChanged) {
-    lines.push('Cause: prompt prefix changed (model/system/first message)');
+  // A break with no prefix change is usually just a gap longer than the cache
+  // TTL (5m by default), which is the one thing the reader can act on.
+  // Below a minute the gap cannot explain an expired TTL, so it is left out.
+  if (kind === 'break' && changedParts.length === 0 && idleMs >= 60 * 1000) {
+    lines.push(`Jeda: ${wib.formatRemaining(idleMs)} sejak request terakhir`);
   }
-  lines.push(`Time: ${Telegram.formatJakarta(at)}`);
+  lines.push(`Chat: ${chatId} (#${requestNumber})`);
+  lines.push(wib.formatFull(at));
   return lines.join('\n');
 };
 
@@ -93,14 +138,16 @@ const describe = ({ kind, chatId, model, requestNumber, input, cacheWrite, outpu
  * next zero read is labelled new rather than a break.
  */
 const CacheWatch = {
-  entries: new Map(), // chat id -> { requests, lastCacheRead, prefixKey, lastSeenAt }
+  // chat id -> { requests, lastCacheRead, prefixKey, parts, lastSeenAt }
+  entries: new Map(),
 
   /**
-   * @param {{headers?: Object, body?: Object|null, usage?: Object|null, at?: number}} input
+   * @param {{headers?: Object, body?: Object|null, usage?: Object|null,
+   *   account?: Object|null, at?: number}} input
    * @returns {{kind: string, chatId: string, requestNumber: number,
    *   previousCacheRead: number|null, prefixChanged: boolean}|null}
    */
-  observe({ headers = {}, body = null, usage = null, at = Date.now() } = {}) {
+  observe({ headers = {}, body = null, usage = null, account = null, at = Date.now() } = {}) {
     try {
       if (!usage || typeof usage !== 'object') return null;
       // An upstream that does not report cache usage at all must not look like
@@ -112,15 +159,13 @@ const CacheWatch = {
       const cacheRead = finiteNumber(usage.cache_read_input_tokens, 0);
       const cacheWrite = finiteNumber(usage.cache_creation_input_tokens, 0);
       const input = finiteNumber(usage.input_tokens, 0);
-      const output = Number.isFinite(Number(usage.output_tokens))
-        ? Number(usage.output_tokens)
-        : null;
       const model = typeof body.model === 'string' ? body.model : 'unknown';
 
       const chatId = chatIdFor(headers, body);
       // A different model, system prompt or opening message is a different
       // cached prefix, whether or not it is the same chat.
       const prefixKey = sha256(conversationSeed(body));
+      const parts = seedParts(body);
 
       const previous = this.entries.get(chatId);
       let kind = 'new';
@@ -131,6 +176,8 @@ const CacheWatch = {
       const requestNumber = (previous?.requests || 0) + 1;
       const previousCacheRead = previous?.lastCacheRead ?? null;
       const prefixChanged = Boolean(previous && previous.prefixKey !== prefixKey);
+      const changedParts = prefixChanged ? prefixDiff(previous.parts, parts) : [];
+      const idleMs = previous ? Math.max(0, at - previous.lastSeenAt) : null;
 
       // Deleted and re-inserted, not just overwritten: Map.set on an existing
       // key keeps its original position, so pruning would drop the busiest
@@ -140,14 +187,15 @@ const CacheWatch = {
         requests: requestNumber,
         lastCacheRead: cacheRead,
         prefixKey,
+        parts,
         lastSeenAt: at
       });
       this.prune(at);
 
       if (cacheRead === 0 && !Telegram.isModelSilenced(model)) {
         const text = describe({
-          kind, chatId, model, requestNumber, input, cacheWrite, output,
-          previousCacheRead, prefixChanged, at
+          kind, chatId, model, account, requestNumber, input, cacheWrite,
+          previousCacheRead, changedParts, idleMs, at
         });
         Telegram.send(text).catch(error =>
           Logger.warn(`Failed to send cache notification: ${error.message}`));

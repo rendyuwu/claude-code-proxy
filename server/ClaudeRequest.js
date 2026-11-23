@@ -132,6 +132,9 @@ class ClaudeRequest {
     // Which pooled account the current attempt is billed to. Set by
     // loadOrRefreshToken; the 429 path uses it to mark the right account.
     this.accountId = null;
+    // The same account, kept whole for cache diagnostics: a break on the wrong
+    // account is a different problem, so the message has to name it.
+    this.account = null;
     // Kept for cache diagnostics: a client that names its conversation does so
     // in a header, which the response path no longer has.
     this.clientHeaders = req?.headers || {};
@@ -139,6 +142,9 @@ class ClaudeRequest {
     if (apiKey && apiKey.includes('sk-ant')) {
       Logger.debug('Using x-api-key as token for this request');
       this.headerToken = apiKey.startsWith('Bearer ') ? apiKey : `Bearer ${apiKey}`;
+      // No pooled account is involved, and "Akun: tidak diketahui" would read
+      // like a bug rather than the client's own key.
+      this.account = { label: 'client x-api-key', active: false };
     }
   }
 
@@ -308,6 +314,9 @@ class ClaudeRequest {
         }
 
         this.accountId = account.id;
+        // active is not on the stored record; marking it here keeps the cache
+        // message's "[aktif]" honest without a second status read.
+        this.account = { ...account, active: true };
         Logger.debug(`Using OAuth account ${account.label}`);
 
         if (force) {
@@ -938,7 +947,12 @@ class ClaudeRequest {
         // Recorded before the disconnect guard: the upstream finished, so the
         // cache event is real even if the client walked away.
         if (successful && parsed) {
-          CacheWatch.observe({ headers: this.clientHeaders, body: requestBody, usage: parsed.usage });
+          CacheWatch.observe({
+            headers: this.clientHeaders,
+            body: requestBody,
+            usage: parsed.usage,
+            account: this.account
+          });
         }
 
         if (res.headersSent || res.destroyed) return;
@@ -997,7 +1011,7 @@ class ClaudeRequest {
       if (!('cache_read_input_tokens' in usage)
         && !('cache_creation_input_tokens' in usage)) return;
 
-      CacheWatch.observe({ headers: this.clientHeaders, body: requestBody, usage });
+      CacheWatch.observe({ headers: this.clientHeaders, body: requestBody, usage, account: this.account });
       reported = true;
     };
 
