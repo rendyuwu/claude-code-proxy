@@ -424,10 +424,17 @@ describe('tickReports', () => {
         return { ok: true };
       });
 
-    LimitWatch.nextRunAt = Date.parse('2026-11-24T01:00:00Z') - 1;
+    const slot = Date.parse('2026-11-24T01:00:00Z');
+    LimitWatch.nextRunAt = slot - 1;
     LimitWatch.cronExpression = '0 8 * * *';
-
-    expect(await LimitWatch.tickReports(Date.parse('2026-11-24T01:00:00Z'))).toBe(true);
+    // The next slot is taken from the later of the tick and the wall clock, so
+    // pin the wall clock to the tick or the expectation expires with the date.
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(slot);
+    try {
+      expect(await LimitWatch.tickReports(slot)).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
     expect(sent[0]).toContain('Sisa limit —');
     expect(LimitWatch.nextRunAt).toBe(Date.parse('2026-11-25T01:00:00Z'));
   });
