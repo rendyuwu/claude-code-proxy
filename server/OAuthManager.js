@@ -256,6 +256,7 @@ class OAuthManager {
         const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8'));
         return {
           active_account_id: parsed.active_account_id ?? null,
+          priority_account_id: parsed.priority_account_id ?? null,
           accounts: Array.isArray(parsed.accounts) ? parsed.accounts : []
         };
       }
@@ -464,7 +465,7 @@ class OAuthManager {
     }
 
     this.saveState(state);
-    return this._sanitizeAccount(account, state.active_account_id, now);
+    return this._sanitizeAccount(account, state, now);
   }
 
   /**
@@ -500,7 +501,7 @@ class OAuthManager {
     return account;
   }
 
-  _sanitizeAccount(account, activeAccountId, now = Date.now()) {
+  _sanitizeAccount(account, state, now = Date.now()) {
     const limited = this._isLimited(account, now);
     return {
       id: account.id,
@@ -511,7 +512,8 @@ class OAuthManager {
       limited,
       limited_reason: limited ? (account.limited_reason ?? null) : null,
       disabled: !!account.disabled,
-      active: account.id === activeAccountId
+      active: account.id === state.active_account_id,
+      priority: account.id === state.priority_account_id
     };
   }
 
@@ -529,6 +531,13 @@ class OAuthManager {
     const count = accounts.length;
     if (count === 0) return null;
 
+    // The priority account wins whenever it can serve.
+    const priority = accounts.find(a => a.id === state.priority_account_id);
+    if (priority && !priority.disabled && !this._isLimited(priority, now)) {
+      state.active_account_id = priority.id;
+      return priority;
+    }
+
     const start = fromId ? accounts.findIndex(a => a.id === fromId) : -1;
     for (let step = 1; step <= count; step += 1) {
       const account = accounts[((start + step) % count + count) % count];
@@ -543,15 +552,19 @@ class OAuthManager {
   /**
    * The account requests should use right now.
    * Expiry of a limit never moves traffic on its own: a healthy active account
-   * keeps the slot even after another account's limit resets.
+   * keeps the slot even after another account's limit resets, except back to
+   * the priority account, which takes the slot as soon as it is usable again.
    * @returns {Object|null}
    */
   getActiveAccount() {
     const now = Date.now();
     const state = this.loadState();
     const active = state.accounts.find(a => a.id === state.active_account_id);
+    const priority = state.accounts.find(a => a.id === state.priority_account_id);
+    const priorityWaiting = Boolean(priority) && priority !== active
+      && !priority.disabled && !this._isLimited(priority, now);
 
-    if (active && !active.disabled && !this._isLimited(active, now)) {
+    if (active && !active.disabled && !this._isLimited(active, now) && !priorityWaiting) {
       return active;
     }
 
@@ -627,7 +640,8 @@ class OAuthManager {
 
   /**
    * Clear the disabled flag and hand this account the active slot. A recorded
-   * rate limit is left alone: the next request skips it and advances.
+   * rate limit is left alone: the next request skips it and advances. A usable
+   * priority account takes the slot back on the next selection.
    * @param {string} accountId
    * @returns {Object|null} status after the change, null for an unknown id
    */
@@ -639,6 +653,42 @@ class OAuthManager {
     account.disabled = false;
     state.active_account_id = account.id;
     this.saveState(state);
+    return this.getStatus();
+  }
+
+  /**
+   * Make this account the priority account: it holds the active slot whenever
+   * it can serve.
+   * @param {string} accountId
+   * @returns {Object|null} status after the change, null for an unknown id
+   */
+  setPriorityAccount(accountId) {
+    const state = this.loadState();
+    const account = state.accounts.find(a => a.id === accountId);
+    if (!account) return null;
+
+    state.priority_account_id = account.id;
+    // Takes the slot now when it can serve; a limited or disabled one waits.
+    if (!account.disabled && !this._isLimited(account, Date.now())) {
+      state.active_account_id = account.id;
+    }
+    this.saveState(state);
+    return this.getStatus();
+  }
+
+  /**
+   * Clear priority when this account holds it; a no-op otherwise.
+   * @param {string} accountId
+   * @returns {Object|null} status after the change, null for an unknown id
+   */
+  clearPriorityAccount(accountId) {
+    const state = this.loadState();
+    if (!state.accounts.some(a => a.id === accountId)) return null;
+
+    if (state.priority_account_id === accountId) {
+      state.priority_account_id = null;
+      this.saveState(state);
+    }
     return this.getStatus();
   }
 
@@ -679,7 +729,7 @@ class OAuthManager {
   getStatus() {
     const now = Date.now();
     const state = this.loadState();
-    const accounts = state.accounts.map(a => this._sanitizeAccount(a, state.active_account_id, now));
+    const accounts = state.accounts.map(a => this._sanitizeAccount(a, state, now));
 
     let earliestResetAt = null;
     for (const account of accounts) {

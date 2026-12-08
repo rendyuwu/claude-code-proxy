@@ -271,6 +271,23 @@ describe('GET /auth/status', () => {
     expect(limited.limited_until).toEqual(expect.any(String));
     expect(new Date(limited.limited_until).getTime()).toBeGreaterThan(Date.now());
   });
+
+  it('hands the slot back to the priority account once its limit resets', async () => {
+    await completeLogin(tokensFor('a'));
+    await completeLogin(tokensFor('b'));
+    const [a, b] = OAuthManager.loadState().accounts;
+    OAuthManager.setPriorityAccount(a.id);
+    expect(OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 60000 }).id).toBe(b.id);
+
+    const s = OAuthManager.loadState();
+    s.accounts.find(x => x.id === a.id).limited_until = Date.now() - 1000;
+    OAuthManager.saveState(s);
+
+    const response = await request(server()).get('/auth/status');
+
+    expect(response.status).toBe(200);
+    expect(response.body.active_account_id).toBe(a.id);
+  });
 });
 
 describe('account management routes', () => {
@@ -345,12 +362,30 @@ describe('account management routes', () => {
     expect(OAuthManager.loadState().accounts).toHaveLength(1);
   });
 
+  it('sets and clears the priority account', async () => {
+    addAccount('a');
+    const b = addAccount('b');
+
+    const set = await request(server()).post(`/auth/accounts/${b.id}/priority`);
+
+    expect(set.status).toBe(200);
+    expect(set.body.active_account_id).toBe(b.id);
+    expect(set.body.accounts.find(x => x.id === b.id).priority).toBe(true);
+
+    const cleared = await request(server()).delete(`/auth/accounts/${b.id}/priority`);
+
+    expect(cleared.status).toBe(200);
+    expect(cleared.body.active_account_id).toBe(b.id);
+    expect(cleared.body.accounts.find(x => x.id === b.id).priority).toBe(false);
+  });
+
   it('404s an unknown id on every mutation', async () => {
     addAccount('a');
 
     for (const path of [
       '/auth/accounts/nope/disable',
-      '/auth/accounts/nope/activate'
+      '/auth/accounts/nope/activate',
+      '/auth/accounts/nope/priority'
     ]) {
       const response = await request(server()).post(path);
 
@@ -358,10 +393,12 @@ describe('account management routes', () => {
       expect(response.body).toEqual({ error: 'Account not found' });
     }
 
-    const deleted = await request(server()).delete('/auth/accounts/nope');
+    for (const path of ['/auth/accounts/nope', '/auth/accounts/nope/priority']) {
+      const deleted = await request(server()).delete(path);
 
-    expect(deleted.status).toBe(404);
-    expect(deleted.body).toEqual({ error: 'Account not found' });
+      expect(deleted.status).toBe(404);
+      expect(deleted.body).toEqual({ error: 'Account not found' });
+    }
     expect(OAuthManager.accountCount()).toBe(1);
   });
 
@@ -801,6 +838,20 @@ describe('GET /limits', () => {
 
     expect(first.body.accounts[0].limits[0].percent_used).toBe(96);
     expect(second.body.accounts[0].limits[0].percent_used).toBe(50);
+  });
+
+  it('reads fresh on every /auth/limits call', async () => {
+    addAccount('a');
+    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(10, 5));
+    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(20, 5));
+
+    const first = await request(server()).get('/auth/limits');
+    const second = await request(server()).get('/auth/limits');
+
+    expect(first.status).toBe(200);
+    expect(first.headers['cache-control']).toBe('no-store');
+    expect(first.body.accounts[0].limits[0].percent_used).toBe(10);
+    expect(second.body.accounts[0].limits[0].percent_used).toBe(20);
   });
 
   it('returns an empty array when no accounts are stored', async () => {

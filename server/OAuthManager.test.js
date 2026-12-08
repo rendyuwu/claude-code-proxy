@@ -413,6 +413,8 @@ describe('OAuthManager', () => {
       expect(OAuthManager.disableAccount('nope')).toBeNull();
       expect(OAuthManager.activateAccount('nope')).toBeNull();
       expect(OAuthManager.deleteAccount('nope')).toBeNull();
+      expect(OAuthManager.setPriorityAccount('nope')).toBeNull();
+      expect(OAuthManager.clearPriorityAccount('nope')).toBeNull();
 
       expect(fs.readFileSync(STATE_PATH).equals(before)).toBe(true);
     });
@@ -488,6 +490,71 @@ describe('OAuthManager', () => {
       // Activation does not clear the limit, so the next selection advances.
       expect(OAuthManager.getActiveAccount().id).toBe(b.id);
       expect(readState().active_account_id).toBe(b.id);
+    });
+  });
+
+  describe('priority account', () => {
+    const expireLimit = (id) => {
+      const s = readState();
+      s.accounts.find(x => x.id === id).limited_until = Date.now() - 1000;
+      OAuthManager.saveState(s);
+    };
+
+    it('returns to the priority account once its limit resets', () => {
+      const a = addAccount('a');
+      const b = addAccount('b');
+      addAccount('c');
+      OAuthManager.setPriorityAccount(a.id);
+
+      expect(OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 60000 }).id).toBe(b.id);
+      // Still limited: the priority account waits and b keeps the slot.
+      expect(OAuthManager.getActiveAccount().id).toBe(b.id);
+
+      expireLimit(a.id);
+      expect(OAuthManager.getActiveAccount().id).toBe(a.id);
+      expect(readState().active_account_id).toBe(a.id);
+    });
+
+    it('fails over to the priority account first', () => {
+      const a = addAccount('a');
+      addAccount('b');
+      const c = addAccount('c');
+      OAuthManager.setPriorityAccount(c.id);
+
+      expect(OAuthManager.markAccountLimited(c.id, { resetAtMs: Date.now() + 60000 }).id).toBe(a.id);
+      expireLimit(c.id);
+
+      expect(OAuthManager.markAccountLimited(a.id).id).toBe(c.id);
+    });
+
+    it('skips a disabled priority account but keeps its flag', () => {
+      const a = addAccount('a');
+      const b = addAccount('b');
+      addAccount('c');
+      OAuthManager.setPriorityAccount(a.id);
+      OAuthManager.disableAccount(a.id);
+
+      expect(OAuthManager.getActiveAccount().id).toBe(b.id);
+      expect(OAuthManager.getStatus().accounts.find(x => x.id === a.id).priority).toBe(true);
+    });
+
+    it('sets and clears priority', () => {
+      const a = addAccount('a');
+      const b = addAccount('b');
+
+      const set = OAuthManager.setPriorityAccount(b.id);
+      expect(set.active_account_id).toBe(b.id);
+      expect(set.accounts.find(x => x.id === b.id).priority).toBe(true);
+
+      const cleared = OAuthManager.clearPriorityAccount(b.id);
+      expect(cleared.accounts.some(x => x.priority)).toBe(false);
+      expect(cleared.active_account_id).toBe(b.id);
+
+      // A limited account becomes priority but does not take the slot yet.
+      OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 60000 });
+      const limited = OAuthManager.setPriorityAccount(a.id);
+      expect(limited.active_account_id).toBe(b.id);
+      expect(limited.accounts.find(x => x.id === a.id).priority).toBe(true);
     });
   });
 

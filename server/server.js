@@ -200,6 +200,13 @@ function getClientIP(req) {
 // The /auth/status body, reused by every mutation response so the page can
 // render the response directly instead of refetching.
 function statusPayload() {
+  // Settle the pointer the way the next request would, so the page shows the
+  // priority account as active once its limit resets, even with no traffic yet.
+  try {
+    OAuthManager.getActiveAccount();
+  } catch (error) {
+    Logger.warn(`Could not settle the active account: ${error.message}`);
+  }
   const status = OAuthManager.getStatus();
   const active = status.accounts.find(a => a.active) || null;
   // A store can hold junk (1e999 parses to Infinity, a huge reset is past the
@@ -217,6 +224,67 @@ function statusPayload() {
       limited_until: toIso(account.limited_until)
     }))
   };
+}
+
+// Every account's current usage, for /limits and the accounts page.
+async function sendLimits(res, refresh) {
+  try {
+    const now = Date.now();
+    // ?refresh=1 forces a fresh upstream read; the default is the short
+    // cache, so a dashboard polling every second still costs one request a
+    // minute per account.
+    const state = OAuthManager.loadState();
+    const accounts = state.accounts;
+
+    const payloadAccounts = [];
+    for (const account of accounts) {
+      const base = {
+        id: account.id,
+        label: account.label || null,
+        email: account.email ?? null,
+        active: account.id === state.active_account_id,
+        disabled: Boolean(account.disabled)
+      };
+
+      try {
+        const result = await Usage.getAccountUsageCached(account, { now, refresh });
+        payloadAccounts.push({
+          ...base,
+          ok: true,
+          stale: Boolean(result.stale),
+          fetched_at: new Date(result.fetchedAt).toISOString(),
+          ...Usage.snapshotUsage(result.usage, now)
+        });
+      } catch (error) {
+        // One account's upstream failure must not blank the whole response:
+        // the consumer can still show the accounts that did answer.
+        Logger.warn(`/limits could not read usage for ${account.label || account.id}: ${error.message}`);
+        payloadAccounts.push({
+          ...base,
+          ok: false,
+          error: error.message,
+          limits: [],
+          credits: null
+        });
+      }
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      // The upstream cache is here, not in an HTTP cache: a stale copy in a
+      // proxy would outlive the minute the numbers are good for.
+      'Cache-Control': 'no-store'
+    });
+    res.end(JSON.stringify({
+      generated_at: new Date(now).toISOString(),
+      timezone: 'Asia/Jakarta',
+      accounts: payloadAccounts
+    }));
+  } catch (error) {
+    Logger.error('Limits endpoint error:', error.message);
+    res.writeHead(500, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'Failed to read account limits' }));
+  }
 }
 
 // One handler for disable/activate/delete: same decoding, origin check, error
@@ -444,6 +512,13 @@ async function handleRequest(req, res) {
     return;
   }
 
+  // The accounts page polls this once a minute while it is open, so every call
+  // reads upstream fresh; nothing polls it once the page is closed.
+  if (pathname === '/auth/limits' && req.method === 'GET') {
+    await sendLimits(res, true);
+    return;
+  }
+
   if (pathname === '/auth/settings/telegram' && req.method === 'GET') {
     try {
       const settings = Telegram.publicSettings();
@@ -631,6 +706,16 @@ async function handleRequest(req, res) {
     return;
   }
 
+  const priorityMatch = pathname.match(/^\/auth\/accounts\/([^/]+)\/priority$/);
+  if (priorityMatch && req.method === 'POST') {
+    handleAccountMutation(req, res, priorityMatch[1], 'setPriorityAccount', 'prioritized');
+    return;
+  }
+  if (priorityMatch && req.method === 'DELETE') {
+    handleAccountMutation(req, res, priorityMatch[1], 'clearPriorityAccount', 'unprioritized');
+    return;
+  }
+
   const deleteMatch = pathname.match(/^\/auth\/accounts\/([^/]+)$/);
   if (deleteMatch && req.method === 'DELETE') {
     handleAccountMutation(req, res, deleteMatch[1], 'deleteAccount', 'deleted');
@@ -677,64 +762,7 @@ async function handleRequest(req, res) {
       return;
     }
 
-    try {
-      const now = Date.now();
-      // ?refresh=1 forces a fresh upstream read; the default is the short
-      // cache, so a dashboard polling every second still costs one request a
-      // minute per account.
-      const refresh = /^(1|true|yes)$/i.test(String(parsedUrl.query.refresh || ''));
-      const state = OAuthManager.loadState();
-      const accounts = state.accounts;
-
-      const payloadAccounts = [];
-      for (const account of accounts) {
-        const base = {
-          id: account.id,
-          label: account.label || null,
-          email: account.email ?? null,
-          active: account.id === state.active_account_id,
-          disabled: Boolean(account.disabled)
-        };
-
-        try {
-          const result = await Usage.getAccountUsageCached(account, { now, refresh });
-          payloadAccounts.push({
-            ...base,
-            ok: true,
-            stale: Boolean(result.stale),
-            fetched_at: new Date(result.fetchedAt).toISOString(),
-            ...Usage.snapshotUsage(result.usage, now)
-          });
-        } catch (error) {
-          // One account's upstream failure must not blank the whole response:
-          // the consumer can still show the accounts that did answer.
-          Logger.warn(`/limits could not read usage for ${account.label || account.id}: ${error.message}`);
-          payloadAccounts.push({
-            ...base,
-            ok: false,
-            error: error.message,
-            limits: [],
-            credits: null
-          });
-        }
-      }
-
-      res.writeHead(200, {
-        'Content-Type': 'application/json',
-        // The upstream cache is here, not in an HTTP cache: a stale copy in a
-        // proxy would outlive the minute the numbers are good for.
-        'Cache-Control': 'no-store'
-      });
-      res.end(JSON.stringify({
-        generated_at: new Date(now).toISOString(),
-        timezone: 'Asia/Jakarta',
-        accounts: payloadAccounts
-      }));
-    } catch (error) {
-      Logger.error('Limits endpoint error:', error.message);
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Failed to read account limits' }));
-    }
+    await sendLimits(res, /^(1|true|yes)$/i.test(String(parsedUrl.query.refresh || '')));
     return;
   }
   

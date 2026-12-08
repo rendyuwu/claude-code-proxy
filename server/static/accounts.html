@@ -5,290 +5,185 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OAuth Accounts</title>
   <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f7f9; --card: #fff; --fg: #111827; --muted: #6b7280; --border: #e5e7eb;
+      --accent: #2563eb; --ok: #16a34a; --warn: #d97706; --bad: #dc2626; --track: #eef0f3;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0d10; --card: #14171c; --fg: #e5e7eb; --muted: #9ca3af; --border: #262b33;
+        --accent: #60a5fa; --ok: #22c55e; --warn: #f59e0b; --bad: #f87171; --track: #22262d;
+      }
+    }
+    * { box-sizing: border-box; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
-      max-width: 900px;
-      margin: 60px auto;
-      padding: 20px;
-      background-color: #f5f5f5;
-      color: #2d3748;
+      margin: 0; background: var(--bg); color: var(--fg);
+      font: 14px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
     }
-    .container {
-      background: white;
-      border-radius: 8px;
-      padding: 32px;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+    .container { max-width: 760px; margin: 0 auto; padding: 24px 16px; }
+    header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+    h1 { margin: 0 auto 0 0; font-size: 20px; font-weight: 600; }
+    .muted { color: var(--muted); }
+    a { color: var(--accent); }
+
+    .btn, button {
+      font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; cursor: pointer; text-decoration: none;
+      display: inline-flex; align-items: center; justify-content: center; line-height: 1.2;
     }
-    h1 {
-      color: #2d3748;
-      margin-top: 0;
-      margin-bottom: 12px;
+    .btn:hover, button:hover { border-color: var(--muted); }
+    .btn.primary, button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn.primary:hover, button.primary:hover { filter: brightness(1.1); }
+    button.danger { color: var(--bad); }
+    button.danger:hover { border-color: var(--bad); }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, .btn:focus-visible, summary:focus-visible, input:focus-visible {
+      outline: 2px solid var(--accent); outline-offset: 1px;
     }
-    .subtitle {
-      color: #4a5568;
-      line-height: 1.5;
-      margin: 0 0 24px;
-    }
-    .toolbar {
-      display: flex;
-      align-items: center;
-      gap: 16px;
-      margin-bottom: 20px;
-    }
-    a {
-      color: #1890ff;
-    }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-    }
-    th, td {
-      text-align: left;
-      padding: 10px 12px;
-      border-bottom: 1px solid #e2e8f0;
-      vertical-align: top;
-    }
-    th {
-      font-size: 13px;
-      text-transform: uppercase;
-      letter-spacing: 0.03em;
-      color: #718096;
-    }
-    .email {
-      color: #718096;
-      font-size: 13px;
-      margin-top: 2px;
-    }
-    .badge {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 10px;
-      font-size: 12px;
-      font-weight: 600;
-      margin-right: 4px;
-    }
-    .badge-active { background-color: #e6ffed; color: #1a7f37; }
-    .badge-ready { background-color: #eef2f7; color: #4a5568; }
-    .badge-disabled { background-color: #ffecec; color: #c0392b; }
-    .badge-limited { background-color: #fff7e6; color: #ad6800; }
-    .actions button {
-      margin-right: 6px;
-    }
-    button {
-      font: inherit;
-      background-color: #1890ff;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      padding: 8px 14px;
-      cursor: pointer;
-    }
-    button:hover:enabled {
-      background-color: #0066cc;
-    }
-    button.secondary {
-      background-color: #eef2f7;
-      color: #2d3748;
-    }
-    button.secondary:hover:enabled {
-      background-color: #dde5ee;
-    }
-    button.danger {
-      background-color: #fff1f0;
-      color: #c0392b;
-    }
-    button.danger:hover:enabled {
-      background-color: #ffe0dd;
-    }
-    /* Last, so a disabled variant keeps the greyed-out look its own class set. */
-    button:disabled {
-      background-color: #c9d6e4;
-      cursor: not-allowed;
-    }
+
     #error {
-      background-color: #fff7e6;
-      border-left: 4px solid #ffa940;
-      color: #ad6800;
-      padding: 12px;
-      border-radius: 4px;
+      margin: 0 0 12px; padding: 8px 12px; border-radius: 8px; font-size: 13px;
+      color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent);
+      border: 1px solid color-mix(in srgb, var(--bad) 35%, transparent);
     }
-    #telegram-settings {
-      margin-top: 32px;
-      padding-top: 24px;
-      border-top: 1px solid #e2e8f0;
+    #error[hidden], #empty[hidden] { display: none; }
+    #empty { margin: 0 0 16px; color: var(--muted); }
+
+    #accounts {
+      list-style: none; margin: 0 0 16px; padding: 0; overflow: hidden;
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
     }
-    #telegram-settings h2 {
-      font-size: 18px;
-      margin: 0 0 8px;
+    #accounts:empty { display: none; }
+    #accounts.busy { pointer-events: none; opacity: .6; }
+    #accounts li { padding: 12px 14px; border-top: 1px solid var(--border); }
+    #accounts li:first-child { border-top: 0; }
+
+    .top { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .star { border: 0; padding: 2px 4px; font-size: 18px; color: var(--muted); }
+    .star[aria-pressed="true"] { color: var(--warn); }
+    .name { min-width: 0; }
+    .name strong { overflow-wrap: anywhere; }
+    .name .email { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+    .actions { margin-left: auto; display: flex; gap: 6px; }
+
+    .pill {
+      display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+      color: var(--muted); background: var(--track); white-space: nowrap; font-weight: 400;
     }
-    #telegram-settings p {
-      color: #4a5568;
-      line-height: 1.5;
-      margin: 0 0 16px;
+    .pill.bad { color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, transparent); }
+    .pill.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+    .pill.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+
+    .usage { margin: 8px 0 0 30px; display: grid; gap: 4px; font-size: 13px; }
+    .usage-row { display: grid; grid-template-columns: 72px 1fr 44px 72px; align-items: center; gap: 8px; }
+    .usage-row .pct { text-align: right; font-variant-numeric: tabular-nums; }
+    .usage-row .eta { color: var(--muted); font-variant-numeric: tabular-nums; }
+    .bar { height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; }
+    .fill { height: 100%; background: var(--ok); }
+    .fill.warn { background: var(--warn); }
+    .fill.bad { background: var(--bad); }
+
+    details {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 0 14px;
     }
+    summary { cursor: pointer; padding: 12px 0; font-weight: 600; display: flex; align-items: center; gap: 8px; }
     #telegram-form {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 320px);
-      align-items: center;
-      gap: 10px 16px;
+      display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 0 14px;
     }
-    #telegram-form label {
-      font-size: 13px;
-      color: #4a5568;
+    #telegram-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    #telegram-form .wide { grid-column: 1 / -1; }
+    #telegram-form input[type="text"], #telegram-form input[type="password"], #telegram-form input[type="number"] {
+      font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 6px 10px; width: 100%;
     }
-    #telegram-form input {
-      font: inherit;
-      padding: 8px 10px;
-      border: 1px solid #cbd5e0;
-      border-radius: 4px;
-    }
-    #telegram-form input[type="checkbox"] {
-      justify-self: start;
-      width: 16px;
-      height: 16px;
-      padding: 0;
-    }
-    #telegram-form button,
-    #telegram-status,
-    .cron-hint,
-    .field-note {
-      grid-column: 1 / -1;
-      justify-self: start;
-    }
-    #telegram-status {
-      font-size: 13px;
-      color: #718096;
-    }
-    .cron-hint,
-    .field-note {
-      font-size: 13px;
-      line-height: 1.45;
-      color: #4a5568;
-      margin-top: -4px;
-      max-width: 640px;
-    }
-    .cron-hint {
-      background-color: #f7fafc;
-      border-left: 3px solid #1890ff;
-      padding: 8px 10px;
-      border-radius: 0 4px 4px 0;
-    }
-    .cron-hint.invalid {
-      background-color: #fff1f0;
-      border-left-color: #c0392b;
-      color: #c0392b;
-    }
-    .cron-hint code {
-      background-color: #edf2f7;
-      border-radius: 3px;
-      padding: 1px 4px;
-      font-size: 12px;
-    }
-    .cron-examples {
-      grid-column: 1 / -1;
-      justify-self: start;
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-      color: #718096;
-      font-size: 12px;
-    }
-    .cron-examples button {
-      font-size: 12px;
-      padding: 3px 8px;
-      background-color: #eef2f7;
-      color: #2d3748;
-    }
-    .cron-examples button:hover:enabled {
-      background-color: #dde5ee;
-    }
-    .actions-row {
-      display: flex;
-      gap: 10px;
-      grid-column: 1 / -1;
+    #telegram-form input[type="number"] { width: 64px; }
+    .inline { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; }
+    #telegram-form .inline label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; font-size: 14px; color: var(--fg); }
+    #cron-hint { margin-top: 4px; font-size: 12px; color: var(--muted); }
+    #cron-hint.invalid { color: var(--bad); }
+    #cron-hint code { background: var(--track); padding: 0 4px; border-radius: 4px; }
+    #cron-examples { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+    #cron-examples button { padding: 2px 8px; border-radius: 999px; font-size: 12px; color: var(--muted); }
+    .footer { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    #telegram-status { font-size: 12px; color: var(--muted); margin-right: auto; }
+
+    @media (max-width: 560px) {
+      #telegram-form { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>OAuth Accounts</h1>
-    <p class="subtitle">The active account serves requests. Disabled accounts are skipped even after a rate limit resets; activate one to use it again.</p>
-
-    <div class="toolbar">
-      <button type="button" class="secondary" id="refresh">Refresh</button>
-      <a href="/auth/login">Add account</a>
-    </div>
+    <header>
+      <h1>Accounts</h1>
+      <span id="updated" class="muted"></span>
+      <button type="button" id="refresh" aria-label="Refresh now" title="Refresh now">↻</button>
+      <a class="btn primary" href="/auth/login">+ Add account</a>
+    </header>
 
     <p id="error" role="alert" hidden></p>
-    <p id="empty" hidden>No accounts stored. <a href="/auth/login">Add an account</a>.</p>
+    <p id="empty" hidden>No accounts yet. <a href="/auth/login">Add one</a></p>
+    <ul id="accounts"></ul>
 
-    <table id="accounts" hidden>
-      <thead>
-        <tr>
-          <th>Account</th>
-          <th>Status</th>
-          <th>Rate limit resets</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody id="rows"></tbody>
-    </table>
-
-    <section id="telegram-settings">
-      <h2>Telegram notifications</h2>
-      <p>One-way messages: each claude-haiku-4-5 auto-ping result with its next ping time (Asia/Jakarta), every request answered with cache_read_input_tokens = 0 unless its model ID contains an entry in Silent models (case-insensitive), a warning when an account's 5-hour or 7-day limit is down to its last few percent, and a scheduled limit report.</p>
+    <details id="telegram-settings">
+      <summary>Telegram <span id="telegram-state" class="pill">Off</span></summary>
       <form id="telegram-form">
-        <label for="telegram-chat-id">Chat ID</label>
-        <input id="telegram-chat-id" name="chat_id" type="text" placeholder="-1001234567890, -1001234567890:534 or @channel">
-        <label for="telegram-bot-token">Bot token</label>
-        <input id="telegram-bot-token" name="bot_token" type="password" autocomplete="off">
-        <label for="telegram-silent-models">Silent models (cache messages only)</label>
-        <input id="telegram-silent-models" name="silent_models" type="text"
-               placeholder="haiku, claude-sonnet-5-5">
+        <label for="telegram-chat-id">Chat ID
+          <input id="telegram-chat-id" name="chat_id" type="text" placeholder="-100123… or @channel">
+        </label>
+        <label for="telegram-bot-token">Bot token
+          <input id="telegram-bot-token" name="bot_token" type="password" autocomplete="off">
+        </label>
+        <label for="telegram-silent-models" class="wide">Silent models
+          <input id="telegram-silent-models" name="silent_models" type="text"
+                 placeholder="haiku, claude-sonnet-5-5"
+                 title="No cache-miss message for models containing any of these">
+        </label>
 
-        <label for="limit-alerts-enabled">Limit alerts</label>
-        <input id="limit-alerts-enabled" name="limit_alerts_enabled" type="checkbox" checked>
-        <span class="field-note" id="limit-alerts-note">
-          Send one message per account and window as soon as the 5-hour or 7-day limit reaches its last 10%. Each
-          window warns once; a new window re-arms it. Every message names the account it belongs to.
-        </span>
-
-        <label for="limit-alert-threshold">Alert threshold (% left)</label>
-        <input id="limit-alert-threshold" name="limit_alert_threshold" type="number"
-               min="1" max="100" step="1" value="10">
-
-        <label for="limit-report-cron">Limit report cron</label>
-        <input id="limit-report-cron" name="limit_report_cron" type="text"
-               placeholder="0 8 * * * (leave blank to turn the report off)" autocomplete="off">
-        <div class="cron-hint" id="cron-hint" role="status" aria-live="polite">
-          Format: <code>menit jam tanggal bulan hari</code> — standard 5-field cronjob, evaluated in WIB (Asia/Jakarta).
-          5 fields plus an <code>@daily</code>/<code>@hourly</code> macro are accepted.
-          Examples: <code>0 8 * * *</code> every day 08:00, <code>0 */6 * * *</code> every 6 hours,
-          <code>30 7 * * 1-5</code> weekdays 07:30.
-        </div>
-        <div class="cron-examples" id="cron-examples">
-          <button type="button" data-cron="0 8 * * *">0 8 * * * (daily 08:00)</button>
-          <button type="button" data-cron="0 */6 * * *">0 */6 * * * (every 6h)</button>
-          <button type="button" data-cron="0 21 * * 1-5">0 21 * * 1-5 (weekdays 21:00)</button>
-          <button type="button" data-cron="">Off</button>
+        <div class="wide inline">
+          <label for="limit-alerts-enabled">
+            <input id="limit-alerts-enabled" name="limit_alerts_enabled" type="checkbox" checked>
+            Low-limit alert
+          </label>
+          <label for="limit-alert-threshold">at</label>
+          <input id="limit-alert-threshold" name="limit_alert_threshold" type="number"
+                 min="1" max="100" step="1" value="10">
+          <span>% left</span>
         </div>
 
-        <div class="actions-row">
-          <button type="submit">Save Telegram settings</button>
-          <button type="button" class="secondary" id="report-now">Send limit report now</button>
+        <div class="wide">
+          <label for="limit-report-cron">Limit report
+            <input id="limit-report-cron" name="limit_report_cron" type="text"
+                   placeholder="0 8 * * *" autocomplete="off">
+          </label>
+          <div id="cron-hint" role="status" aria-live="polite">Cron in WIB, e.g. <code>0 8 * * *</code>. Blank = off.</div>
+          <div id="cron-examples">
+            <button type="button" data-cron="0 8 * * *">Daily 08:00</button>
+            <button type="button" data-cron="0 */6 * * *">Every 6h</button>
+            <button type="button" data-cron="0 21 * * 1-5">Weekdays 21:00</button>
+            <button type="button" data-cron="">Off</button>
+          </div>
         </div>
-        <span id="telegram-status" role="status"></span>
+
+        <div class="wide footer">
+          <span id="telegram-status" role="status"></span>
+          <button type="button" id="report-now">Send report now</button>
+          <button type="submit" class="primary" id="telegram-save">Save</button>
+        </div>
       </form>
-    </section>
+    </details>
   </div>
 
   <script>
     const errorEl = document.getElementById('error');
     const emptyEl = document.getElementById('empty');
-    const tableEl = document.getElementById('accounts');
-    const rowsEl = document.getElementById('rows');
+    const accountsEl = document.getElementById('accounts');
+    const updatedEl = document.getElementById('updated');
     const refreshEl = document.getElementById('refresh');
     const telegramForm = document.getElementById('telegram-form');
+    const telegramState = document.getElementById('telegram-state');
+    const telegramSave = document.getElementById('telegram-save');
     const telegramChatId = document.getElementById('telegram-chat-id');
     const telegramToken = document.getElementById('telegram-bot-token');
     const telegramSilentModels = document.getElementById('telegram-silent-models');
@@ -299,9 +194,6 @@
     const cronHint = document.getElementById('cron-hint');
     const cronExamples = document.getElementById('cron-examples');
     const reportNow = document.getElementById('report-now');
-
-    const resetText = (account) =>
-      account.limited_until ? new Date(account.limited_until).toLocaleString() : '—';
 
     function errorText(status, body) {
       if (body && body.error && typeof body.error === 'object' && body.error.message) {
@@ -321,15 +213,6 @@
       errorEl.hidden = true;
     }
 
-    // Buttons that are disabled by their own state stay disabled while a
-    // request is in flight; dataset.locked is how the busy flag tells them
-    // apart from buttons it disabled itself.
-    function setBusy(value) {
-      for (const button of document.querySelectorAll('button')) {
-        button.disabled = value || button.dataset.locked === '1';
-      }
-    }
-
     async function readJson(response) {
       try {
         return await response.json();
@@ -338,129 +221,194 @@
       }
     }
 
-    function badge(text, kind) {
-      const span = document.createElement('span');
-      span.className = `badge badge-${kind}`;
-      span.textContent = text;
-      return span;
+    async function api(path, options) {
+      const response = await fetch(path, options);
+      const body = await readJson(response);
+      if (!response.ok) throw new Error(errorText(response.status, body));
+      return body;
     }
 
-    function actionButton(label, kind, onClick) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = kind;
-      button.textContent = label;
-      button.addEventListener('click', onClick);
-      return button;
+    // ---- accounts ----
+
+    const REFRESH_MS = 60_000;
+    let lastStatus = null;
+    let usageById = new Map();
+    let lastRefresh = 0;
+
+    function countdown(ms) {
+      if (ms <= 0) return 'now';
+      const m = Math.round(ms / 60000);
+      const d = Math.floor(m / 1440);
+      const h = Math.floor((m % 1440) / 60);
+      if (d > 0) return `${d}d ${h}h`;
+      if (h > 0) return `${h}h ${m % 60}m`;
+      return `${m}m`;
     }
 
-    function rowFor(account) {
-      const tr = document.createElement('tr');
+    function el(tag, className, text) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined) node.textContent = text;
+      return node;
+    }
 
-      const accountCell = document.createElement('td');
-      const label = document.createElement('strong');
-      label.textContent = account.label;
-      accountCell.appendChild(label);
-      if (account.email && account.email !== account.label) {
-        const email = document.createElement('div');
-        email.className = 'email';
-        email.textContent = account.email;
-        accountCell.appendChild(email);
-      }
+    function button(text, className, onClick) {
+      const node = el('button', className, text);
+      node.type = 'button';
+      node.addEventListener('click', onClick);
+      return node;
+    }
 
-      const statusCell = document.createElement('td');
-      if (account.disabled) {
-        statusCell.appendChild(badge('Disabled', 'disabled'));
-      } else if (account.active) {
-        statusCell.appendChild(badge('Active', 'active'));
+    function usageRow(limit) {
+      const row = el('div', 'usage-row');
+      const used = Number(limit.percent_used) || 0;
+      const fill = el('div', `fill${used >= 90 ? ' bad' : used >= 70 ? ' warn' : ''}`);
+      fill.style.width = `${Math.max(0, Math.min(100, used))}%`;
+      const bar = el('div', 'bar');
+      bar.append(fill);
+      const eta = el('span', 'eta');
+      if (limit.resets_at) {
+        const at = Date.parse(limit.resets_at);
+        eta.textContent = countdown(at - Date.now());
+        eta.title = new Date(at).toLocaleString();
       } else {
-        statusCell.appendChild(badge('Ready', 'ready'));
+        eta.textContent = '—';
+        eta.title = 'Window not started';
       }
-      if (account.limited) {
-        statusCell.appendChild(badge('Rate limited', 'limited'));
-      }
-
-      const resetCell = document.createElement('td');
-      resetCell.textContent = resetText(account);
-
-      const actionsCell = document.createElement('td');
-      actionsCell.className = 'actions';
-      if (!account.active) {
-        const activate = actionButton('Activate', 'secondary', () =>
-          mutate(`/auth/accounts/${encodeURIComponent(account.id)}/activate`, 'POST'));
-        if (account.limited) {
-          activate.disabled = true;
-          activate.dataset.locked = '1';
-          activate.title = `Rate limited until ${resetText(account)}`;
-        }
-        actionsCell.appendChild(activate);
-      }
-      if (!account.disabled) {
-        actionsCell.appendChild(actionButton('Disable', 'secondary', () =>
-          mutate(`/auth/accounts/${encodeURIComponent(account.id)}/disable`, 'POST')));
-      }
-      actionsCell.appendChild(actionButton('Delete', 'danger', () => {
-        if (confirm(`Delete ${account.label}? This cannot be undone.`)) {
-          mutate(`/auth/accounts/${encodeURIComponent(account.id)}`, 'DELETE');
-        }
-      }));
-
-      tr.append(accountCell, statusCell, resetCell, actionsCell);
-      return tr;
+      row.append(el('span', null, limit.title), bar, el('span', 'pct', `${Math.round(used)}%`), eta);
+      return row;
     }
 
-    function render(payload) {
-      const accounts = payload && Array.isArray(payload.accounts) ? payload.accounts : [];
-      rowsEl.replaceChildren(...accounts.map(rowFor));
-      tableEl.hidden = accounts.length === 0;
+    function usageArea(entry) {
+      const box = el('div', 'usage');
+      if (!entry) {
+        box.append(el('span', 'muted', 'Checking usage…'));
+      } else if (!entry.ok) {
+        const note = el('span', 'muted', 'Usage unavailable');
+        if (entry.error) note.title = entry.error;
+        box.append(note);
+      } else {
+        box.append(...(entry.limits || []).map(usageRow));
+      }
+      return box;
+    }
+
+    function statusPill(account) {
+      if (account.disabled) return el('span', 'pill bad', 'Disabled');
+      if (account.limited) {
+        const until = Date.parse(account.limited_until);
+        const pill = el('span', 'pill warn', `Limited · ${countdown(until - Date.now())}`);
+        pill.title = new Date(until).toLocaleString();
+        return pill;
+      }
+      if (account.active) return el('span', 'pill ok', 'Active');
+      return el('span', 'pill', 'Ready');
+    }
+
+    function accountItem(account, priorityServing) {
+      const id = encodeURIComponent(account.id);
+      const li = el('li');
+      const top = el('div', 'top');
+
+      const star = button(account.priority ? '★' : '☆', 'star', () =>
+        mutate(`/auth/accounts/${id}/priority`, account.priority ? 'DELETE' : 'POST'));
+      star.setAttribute('aria-pressed', String(Boolean(account.priority)));
+      star.title = account.priority
+        ? 'Priority account — click to remove'
+        : 'Make priority: used first, switched back to automatically after its limit resets';
+
+      const name = el('div', 'name');
+      name.append(el('strong', null, account.label));
+      if (account.email && account.email !== account.label) {
+        name.append(el('div', 'email', account.email));
+      }
+
+      const actions = el('div', 'actions');
+      if (!account.active && !account.disabled && !account.limited && !priorityServing) {
+        actions.append(button('Use', '', () => mutate(`/auth/accounts/${id}/activate`, 'POST')));
+      }
+      if (account.disabled) {
+        actions.append(button('Enable', '', () => mutate(`/auth/accounts/${id}/activate`, 'POST')));
+      } else {
+        actions.append(button('Disable', '', () => mutate(`/auth/accounts/${id}/disable`, 'POST')));
+      }
+      const del = button('✕', 'danger', () => {
+        if (confirm(`Delete ${account.label}?`)) mutate(`/auth/accounts/${id}`, 'DELETE');
+      });
+      del.setAttribute('aria-label', `Delete ${account.label}`);
+      del.title = 'Delete';
+      actions.append(del);
+
+      top.append(star, name, statusPill(account), actions);
+      li.append(top, usageArea(usageById.get(account.id)));
+      return li;
+    }
+
+    function render() {
+      const accounts = lastStatus && Array.isArray(lastStatus.accounts) ? lastStatus.accounts : [];
+      const priorityServing = accounts.some(a => a.priority && a.active);
+      accountsEl.replaceChildren(...accounts.map(a => accountItem(a, priorityServing)));
       emptyEl.hidden = accounts.length > 0;
     }
 
-    async function load() {
-      clearError();
-      setBusy(true);
-      try {
-        const response = await fetch('/auth/status');
-        const payload = await readJson(response);
-        if (!response.ok) {
-          showError(errorText(response.status, payload));
-          return;
-        }
-        render(payload);
-      } catch (error) {
-        showError(error.message || 'Request failed');
-      } finally {
-        setBusy(false);
-      }
+    async function loadStatus() {
+      lastStatus = await api('/auth/status');
+      render();
     }
+
+    async function loadLimits() {
+      const payload = await api('/auth/limits');
+      usageById = new Map((payload.accounts || []).map(a => [a.id, a]));
+      updatedEl.textContent = `Updated ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+      render();
+    }
+
+    let inFlight = null;
+    function refreshAll() {
+      if (inFlight) return inFlight;
+      inFlight = Promise.all([loadStatus(), loadLimits()])
+        .then(clearError, e => showError(e.message || 'Request failed'))
+        .finally(() => { inFlight = null; lastRefresh = Date.now(); });
+      return inFlight;
+    }
+
+    // Polls only while the page is open and visible; nothing runs once it closes.
+    let pollTimer = null;
+    function startPolling() {
+      clearInterval(pollTimer);
+      pollTimer = setInterval(refreshAll, REFRESH_MS);
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+        return;
+      }
+      if (Date.now() - lastRefresh >= REFRESH_MS) refreshAll();
+      startPolling();
+    });
 
     async function mutate(path, method) {
       clearError();
-      setBusy(true);
+      accountsEl.classList.add('busy');
       try {
-        const response = await fetch(path, { method });
-        const payload = await readJson(response);
-        if (!response.ok) {
-          showError(errorText(response.status, payload));
-          return;
-        }
-        render(payload);
+        lastStatus = await api(path, { method });
+        render();
       } catch (error) {
         showError(error.message || 'Request failed');
       } finally {
-        setBusy(false);
+        accountsEl.classList.remove('busy');
       }
     }
 
+    refreshEl.addEventListener('click', () => { refreshAll(); startPolling(); });
+
+    // ---- telegram ----
+
     async function loadTelegram() {
       try {
-        const response = await fetch('/auth/settings/telegram');
-        const payload = await readJson(response);
-        if (!response.ok) {
-          showError(errorText(response.status, payload));
-          return;
-        }
-        renderTelegram(payload);
+        renderTelegram(await api('/auth/settings/telegram'));
       } catch (error) {
         showError(error.message || 'Request failed');
       }
@@ -484,9 +432,7 @@
       telegramToken.placeholder = payload && payload.bot_token_set
         ? 'Saved — leave blank to keep'
         : '123456:ABC-DEF...';
-      telegramStatus.textContent = payload && payload.configured
-        ? 'Configured'
-        : 'Not configured — chat ID and bot token are required';
+      telegramState.textContent = payload && payload.configured ? 'On' : 'Off';
       renderSchedule(payload && payload.schedule);
     }
 
@@ -530,8 +476,8 @@
         cronHint.innerHTML = EMPTY_SCHEDULE_HELP;
         return;
       }
-      const next = schedule.next_run ? ` · berikutnya ${schedule.next_run}` : '';
-      cronHint.textContent = `Terbaca: ${schedule.description} (WIB)${next}`;
+      cronHint.textContent = `${schedule.description} (WIB)` +
+        (schedule.next_run ? ` · next ${schedule.next_run}` : '');
     }
 
     const EMPTY_SCHEDULE_HELP = cronHint.innerHTML;
@@ -565,16 +511,16 @@
     });
 
     cronExamples.addEventListener('click', (event) => {
-      const button = event.target.closest('button[data-cron]');
-      if (!button) return;
-      limitReportCron.value = button.dataset.cron;
+      const chip = event.target.closest('button[data-cron]');
+      if (!chip) return;
+      limitReportCron.value = chip.dataset.cron;
       previewCron();
     });
 
     telegramForm.addEventListener('submit', async (event) => {
       event.preventDefault();
       clearError();
-      setBusy(true);
+      telegramSave.disabled = true;
       try {
         const silentModels = telegramSilentModels.value
           .split(',')
@@ -590,23 +536,18 @@
         if (Number.isFinite(threshold)) body.limit_alert_threshold = threshold;
         if (telegramToken.value.trim()) body.bot_token = telegramToken.value.trim();
 
-        const response = await fetch('/auth/settings/telegram', {
+        const payload = await api('/auth/settings/telegram', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(body)
         });
-        const payload = await readJson(response);
-        if (!response.ok) {
-          showError(errorText(response.status, payload));
-          return;
-        }
         telegramToken.value = '';
         renderTelegram(payload);
         telegramStatus.textContent = 'Saved.';
       } catch (error) {
         showError(error.message || 'Request failed');
       } finally {
-        setBusy(false);
+        telegramSave.disabled = false;
       }
     });
 
@@ -615,18 +556,12 @@
     reportNow.addEventListener('click', async () => {
       clearError();
       reportNow.disabled = true;
-      telegramStatus.textContent = 'Sending limit report…';
+      telegramStatus.textContent = 'Sending…';
       try {
-        const response = await fetch('/auth/settings/telegram/report', { method: 'POST' });
-        const payload = await readJson(response);
-        if (!response.ok) {
-          telegramStatus.textContent = '';
-          showError(errorText(response.status, payload));
-          return;
-        }
+        const payload = await api('/auth/settings/telegram/report', { method: 'POST' });
         telegramStatus.textContent = payload && payload.sent
-          ? 'Limit report sent.'
-          : 'Report built but Telegram rejected it — check chat ID and bot token.';
+          ? 'Report sent.'
+          : 'Telegram rejected it — check chat ID and token.';
       } catch (error) {
         telegramStatus.textContent = '';
         showError(error.message || 'Request failed');
@@ -635,8 +570,8 @@
       }
     });
 
-    refreshEl.addEventListener('click', load);
-    load();
+    refreshAll();
+    if (!document.hidden) startPolling();
     loadTelegram();
   </script>
 </body>
