@@ -693,6 +693,19 @@ class OAuthManager {
   }
 
   /**
+   * Drop the recorded rate limit: a limit reset refilled the account upstream,
+   * so it can serve before the stored limited_until. The active pointer is
+   * left alone, as when a limit expires; a priority account still reclaims
+   * the slot through getActiveAccount. five_hour_reset_at stays: response
+   * headers correct it.
+   * @param {string} accountId
+   * @returns {Object|null} updated account, null for an unknown id
+   */
+  clearAccountLimit(accountId) {
+    return this._updateAccount(accountId, { limited_until: null, limited_reason: null });
+  }
+
+  /**
    * Remove one account, advancing the pointer when it names an account that is
    * no longer there.
    * @param {string} accountId

@@ -65,7 +65,7 @@ const configureTelegram = (extra = {}) => Telegram.saveSettings({
 // records what was asked for.
 const mockUsage = (requests, byToken = {}) => nock('https://api.anthropic.com')
   .persist()
-  .get('/api/oauth/usage')
+  .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
   .reply(function () {
     const authorization = this.req.headers.authorization;
     requests.push({ authorization });
@@ -288,7 +288,7 @@ describe('pollLowLimits', () => {
     const sent = [];
     nock('https://api.anthropic.com')
       .persist()
-      .get('/api/oauth/usage')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .reply(function () {
         const token = String(this.req.headers.authorization).replace('Bearer ', '');
         if (token === 'token-bad') return [500, 'boom'];
@@ -342,7 +342,7 @@ describe('sendReport', () => {
     configureTelegram();
 
     const sent = [];
-    nock('https://api.anthropic.com').persist().get('/api/oauth/usage').reply(500, 'boom');
+    nock('https://api.anthropic.com').persist().get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(500, 'boom');
     nock('https://api.telegram.org')
       .persist()
       .post('/bot123:abc/sendMessage')
@@ -414,7 +414,7 @@ describe('tickReports', () => {
     configureTelegram({ limit_report_cron: '0 8 * * *' });
 
     const sent = [];
-    nock('https://api.anthropic.com').persist().get('/api/oauth/usage')
+    nock('https://api.anthropic.com').persist().get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .reply(200, JSON.stringify(usageBody()));
     nock('https://api.telegram.org')
       .persist()
@@ -467,7 +467,7 @@ describe('tickReports', () => {
     LimitWatch.nextRunAt = Date.parse('2026-11-24T01:00:00Z');
 
     const sent = [];
-    nock('https://api.anthropic.com').persist().get('/api/oauth/usage')
+    nock('https://api.anthropic.com').persist().get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .reply(200, JSON.stringify(usageBody()));
     nock('https://api.telegram.org')
       .persist()

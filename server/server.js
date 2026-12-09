@@ -264,7 +264,9 @@ async function sendLimits(res, refresh) {
           ok: false,
           error: error.message,
           limits: [],
-          credits: null
+          credits: null,
+          resets: null,
+          weekly_reset: null
         });
       }
     }
@@ -287,9 +289,9 @@ async function sendLimits(res, refresh) {
   }
 }
 
-// One handler for disable/activate/delete: same decoding, origin check, error
-// bodies and success payload; only the manager call and the log line differ.
-function handleAccountMutation(req, res, rawId, method, doneMessage) {
+// Shared prelude for the account routes: decode the id and reject cross-origin
+// calls. Returns null once it has already answered.
+function accountRoute(req, res, rawId) {
   const respond = (statusCode, body) => {
     res.writeHead(statusCode, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify(body));
@@ -300,13 +302,22 @@ function handleAccountMutation(req, res, rawId, method, doneMessage) {
     id = decodeURIComponent(rawId);
   } catch (error) {
     respond(404, { error: 'Account not found' });
-    return;
+    return null;
   }
 
   if (!isSameOrigin(req)) {
     respond(403, { error: 'Cross-origin request rejected' });
-    return;
+    return null;
   }
+  return { id, respond };
+}
+
+// One handler for disable/activate/delete: same error bodies and success
+// payload; only the manager call and the log line differ.
+function handleAccountMutation(req, res, rawId, method, doneMessage) {
+  const route = accountRoute(req, res, rawId);
+  if (!route) return;
+  const { id, respond } = route;
 
   let updated;
   try {
@@ -323,6 +334,54 @@ function handleAccountMutation(req, res, rawId, method, doneMessage) {
   }
 
   Logger.info(`OAuth account ${doneMessage}: ${id}`);
+  respond(200, statusPayload());
+}
+
+// Each reset spends an irreversible grant: a double click or a second tab must
+// not spend two.
+const limitResetsInFlight = new Set();
+
+async function handleLimitReset(req, res, rawId, program) {
+  const route = accountRoute(req, res, rawId);
+  if (!route) return;
+  const { id, respond } = route;
+
+  const account = OAuthManager.loadState().accounts.find(a => a.id === id);
+  if (!account) {
+    respond(404, { error: 'Account not found' });
+    return;
+  }
+
+  if (limitResetsInFlight.has(id)) {
+    respond(409, { error: 'A limit reset is already running for this account' });
+    return;
+  }
+
+  limitResetsInFlight.add(id);
+  let result;
+  try {
+    result = await Usage.consumeLimitReset(account, program);
+  } catch (error) {
+    Logger.warn(`Limit reset failed for ${account.label || id}: ${error.message}`);
+    respond(502, { error: error.message });
+    return;
+  } finally {
+    limitResetsInFlight.delete(id);
+  }
+
+  // The grant is spent: a local failure from here on must not report the
+  // reset as failed.
+  try {
+    OAuthManager.clearAccountLimit(id);
+  } catch (error) {
+    Logger.error('Limit reset applied but the recorded limit could not be cleared:', error.message);
+  }
+  // The windows were refilled, so a later drop in the same weekly window must
+  // alert again; shouldAlert keys on resetsAt, which a reset does not move.
+  LimitWatch.alerted.delete(id);
+  Usage.clearUsageCache();
+  Logger.info(`OAuth account limit reset (${program}): ${account.label || id}`
+    + (result.resetsLeft === null ? '' : ` (${result.resetsLeft} left)`));
   respond(200, statusPayload());
 }
 
@@ -713,6 +772,13 @@ async function handleRequest(req, res) {
   }
   if (priorityMatch && req.method === 'DELETE') {
     handleAccountMutation(req, res, priorityMatch[1], 'clearPriorityAccount', 'unprioritized');
+    return;
+  }
+
+  // reset-limit spends a cedar_ember grant, reset-weekly the juniper_tide one.
+  const resetMatch = pathname.match(/^\/auth\/accounts\/([^/]+)\/reset-(limit|weekly)$/);
+  if (resetMatch && req.method === 'POST') {
+    await handleLimitReset(req, res, resetMatch[1], resetMatch[2] === 'weekly' ? 'juniper_tide' : 'cedar_ember');
     return;
   }
 

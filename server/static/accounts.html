@@ -305,6 +305,44 @@
       return el('span', 'pill', 'Ready');
     }
 
+    // Every reset spends something irreversible: confirm, then refresh the bars.
+    function resetAction(text, path, question) {
+      return button(text, '', async () => {
+        if (confirm(question) && await mutate(path, 'POST')) {
+          loadLimits().catch(error => showError(error.message || 'Request failed'));
+        }
+      });
+    }
+
+    function resetButton(account, id, resets) {
+      const left = resets.available;
+      const s = left === 1 ? '' : 's';
+      const refills = resets.clears.length ? resets.clears.join(' + ') : 'the limits';
+      const node = resetAction(`Reset · ${left}`, `/auth/accounts/${id}/reset-limit`,
+        `Use 1 of ${left} limit reset${s} on ${account.label}?\nRefills ${refills} now. This cannot be undone.`);
+      node.disabled = left <= 0;
+      node.title = left > 0
+        ? `${left} limit reset${s} left`
+          + (resets.expires_at ? ` · use by ${new Date(resets.expires_at).toLocaleString()}` : '')
+          + ` · refills ${refills}`
+        : 'No limit resets left';
+      node.setAttribute('aria-label', `${node.title} — ${account.label}`);
+      return node;
+    }
+
+    function weeklyResetButton(account, id, weekly) {
+      const node = resetAction('Weekly reset', `/auth/accounts/${id}/reset-weekly`,
+        `Use this week's reset on ${account.label}?\nIt only applies while a limit is hit. This cannot be undone.`);
+      node.disabled = !weekly.available;
+      node.title = weekly.available
+        ? 'Weekly reset available · applies while a limit is hit'
+        : weekly.next_available_at
+          ? `Next weekly reset ${new Date(weekly.next_available_at).toLocaleString()}`
+          : 'Weekly reset used';
+      node.setAttribute('aria-label', `${node.title} — ${account.label}`);
+      return node;
+    }
+
     function accountItem(account, priorityServing) {
       const id = encodeURIComponent(account.id);
       const li = el('li');
@@ -323,7 +361,10 @@
         name.append(el('div', 'email', account.email));
       }
 
+      const usage = usageById.get(account.id);
       const actions = el('div', 'actions');
+      if (usage && usage.ok && usage.resets) actions.append(resetButton(account, id, usage.resets));
+      if (usage && usage.ok && usage.weekly_reset) actions.append(weeklyResetButton(account, id, usage.weekly_reset));
       if (!account.active && !account.disabled && !account.limited && !priorityServing) {
         actions.append(button('Use', '', () => mutate(`/auth/accounts/${id}/activate`, 'POST')));
       }
@@ -340,7 +381,7 @@
       actions.append(del);
 
       top.append(star, name, statusPill(account), actions);
-      li.append(top, usageArea(usageById.get(account.id)));
+      li.append(top, usageArea(usage));
       return li;
     }
 
@@ -395,8 +436,10 @@
       try {
         lastStatus = await api(path, { method });
         render();
+        return true;
       } catch (error) {
         showError(error.message || 'Request failed');
+        return false;
       } finally {
         accountsEl.classList.remove('busy');
       }

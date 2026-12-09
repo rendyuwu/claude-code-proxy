@@ -324,3 +324,85 @@ describe('snapshotUsage', () => {
     expect(snapshot.limits[0].resets_in_seconds).toBeNull();
   });
 });
+
+describe('limit resets', () => {
+  const withResets = (cedar_ember) => ({ ...body(), cedar_ember });
+
+  const grants = {
+    eligible: true,
+    next_grant_id: 'g2',
+    grants: [
+      { id: 'g1', resets_left: 1, ends_at: '2026-12-10T00:00:00Z', clears: ['five_hour'] },
+      {
+        id: 'g2',
+        resets_left: 2,
+        ends_at: '2026-12-20T00:00:00Z',
+        clears: ['five_hour', 'seven_day', 'seven_day_overage_included']
+      },
+      { id: 'g3', resets_left: 5, paused: true },
+      { id: 'g4', resets_left: 0 }
+    ]
+  };
+
+  it('counts usable grants and picks the next one', () => {
+    expect(Usage.normalize(withResets(grants)).resets).toMatchObject({ available: 3, nextGrantId: 'g2' });
+  });
+
+  it('snapshots the count, expiry and refilled windows without the grant id', () => {
+    expect(Usage.snapshotUsage(Usage.normalize(withResets(grants))).resets).toEqual({
+      available: 3,
+      expires_at: '2026-12-20T00:00:00.000Z',
+      clears: ['5 jam', '7 hari']
+    });
+  });
+
+  it('is null when the account is not in the program', () => {
+    for (const usage of [body(), withResets({ eligible: false, grants: [] })]) {
+      expect(Usage.normalize(usage).resets).toBeNull();
+      expect(Usage.snapshotUsage(Usage.normalize(usage)).resets).toBeNull();
+    }
+  });
+
+  it('reports zero, not null, when every grant is spent', () => {
+    const spent = withResets({
+      eligible: true,
+      next_grant_id: 'g1',
+      grants: [{ id: 'g1', resets_left: 0 }, { id: 'g2', resets_left: 0 }]
+    });
+
+    expect(Usage.normalize(spent).resets).toMatchObject({ available: 0, nextGrantId: null });
+  });
+});
+
+describe('weekly reset', () => {
+  const withWeekly = (juniper_tide) => ({ ...body(), juniper_tide });
+
+  it('reports an available weekly reset', () => {
+    const usage = Usage.normalize(withWeekly({ eligible: true, available: true, next_available_at: null }));
+
+    expect(usage.weeklyReset).toEqual({ available: true, nextAvailableAt: null });
+    expect(Usage.snapshotUsage(usage).weekly_reset).toEqual({ available: true, next_available_at: null });
+  });
+
+  it('reports a spent weekly reset with the time the next one comes', () => {
+    const usage = Usage.normalize(withWeekly({
+      eligible: true,
+      available: false,
+      next_available_at: '2026-12-14T01:00:00+00:00'
+    }));
+
+    expect(Usage.snapshotUsage(usage).weekly_reset).toEqual({
+      available: false,
+      next_available_at: '2026-12-14T01:00:00.000Z'
+    });
+    // Like Claude Code itself: no `available` field means not available.
+    expect(Usage.normalize(withWeekly({ eligible: true })).weeklyReset.available).toBe(false);
+  });
+
+  it('is null when the account is not in the program', () => {
+    for (const usage of [body(), withWeekly({ eligible: false, ineligible_reason: 'tenure', available: true })]) {
+      expect(Usage.normalize(usage).weeklyReset).toBeNull();
+      expect(Usage.snapshotUsage(Usage.normalize(usage)).weekly_reset).toBeNull();
+    }
+  });
+});

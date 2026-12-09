@@ -1,6 +1,7 @@
 'use strict';
 
 const https = require('https');
+const crypto = require('crypto');
 const OAuthManager = require('./OAuthManager');
 const wib = require('./wib');
 const { CLAUDE_CLI_VERSION } = require('./cloaking');
@@ -9,7 +10,9 @@ const { CLAUDE_CLI_VERSION } = require('./cloaking');
 // is the call Claude Code's own status line makes with a subscription token,
 // so it has to carry the same client identity.
 const USAGE_HOST = 'api.anthropic.com';
-const USAGE_PATH = '/api/oauth/usage';
+// cedar_ember=1 adds the limit-reset grant block (`cedar_ember`); at_wall=1
+// adds the weekly reset block (`juniper_tide`), as Claude Code's own reads do.
+const USAGE_PATH = '/api/oauth/usage?cedar_ember=1&at_wall=1';
 const REQUEST_TIMEOUT_MS = 10 * 1000;
 
 const LIMIT_TITLES = {
@@ -51,8 +54,40 @@ const fromTopLevel = (root, key, kind) => {
 };
 
 /**
+ * Free limit resets Anthropic offers this account, from the `cedar_ember`
+ * block. Paused and spent grants do not count.
+ * @param {Object} block
+ * @returns {{available: number, nextGrantId: string|null, expiresAt: number|null, clears: string[]}|null}
+ *   null when the account is not in the program
+ */
+const parseResets = (block) => {
+  if (!block || block.eligible !== true || !Array.isArray(block.grants)) return null;
+  const usable = block.grants.filter(g => g && g.id && g.paused !== true && finiteOr(g.resets_left, 0) > 0);
+  const next = usable.find(g => g.id === block.next_grant_id) || usable[0] || null;
+  return {
+    available: usable.reduce((sum, g) => sum + finiteOr(g.resets_left, 0), 0),
+    nextGrantId: next?.id ?? null,
+    expiresAt: next ? isoToMs(next.ends_at) : null,
+    clears: next && Array.isArray(next.clears) ? next.clears.filter(c => typeof c === 'string') : []
+  };
+};
+
+/**
+ * The once-a-week reset from the `juniper_tide` block. Upstream only applies
+ * it while a limit is hit.
+ * @param {Object} block
+ * @returns {{available: boolean, nextAvailableAt: number|null}|null}
+ *   null when the account is not in the program
+ */
+const parseWeeklyReset = (block) => (
+  block && block.eligible === true
+    ? { available: block.available === true, nextAvailableAt: isoToMs(block.next_available_at) }
+    : null
+);
+
+/**
  * @param {Object} body the /api/oauth/usage response
- * @returns {{limits: Object[], spend: Object|null, extraUsage: Object|null}|null}
+ * @returns {{limits: Object[], spend: Object|null, extraUsage: Object|null, resets: Object|null, weeklyReset: Object|null}|null}
  *   null when the body carries no limit information at all
  */
 const normalize = (body) => {
@@ -89,6 +124,8 @@ const normalize = (body) => {
     limits,
     spend: body.spend && typeof body.spend === 'object' ? body.spend : null,
     extraUsage: body.extra_usage && typeof body.extra_usage === 'object' ? body.extra_usage : null,
+    resets: parseResets(body.cedar_ember),
+    weeklyReset: parseWeeklyReset(body.juniper_tide),
     root: body
   };
 };
@@ -201,32 +238,39 @@ const formatAccountUsage = (account, usage, { active = false, now = Date.now() }
   return lines.join('\n');
 };
 
-const fetchUsageBody = (token) => new Promise((resolve, reject) => {
+const anthropicRequest = (token, path = USAGE_PATH, payload = null) => new Promise((resolve, reject) => {
+  const body = payload ? JSON.stringify(payload) : null;
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    'anthropic-version': '2023-06-01',
+    'anthropic-beta': 'oauth-2025-04-20',
+    'X-App': 'cli',
+    'User-Agent': `claude-cli/${CLAUDE_CLI_VERSION} (external, cli)`
+  };
+  if (body) {
+    headers['Content-Type'] = 'application/json';
+    headers['Content-Length'] = Buffer.byteLength(body);
+  }
+
   const req = https.request({
     hostname: USAGE_HOST,
     port: 443,
-    path: USAGE_PATH,
-    method: 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'anthropic-version': '2023-06-01',
-      'anthropic-beta': 'oauth-2025-04-20',
-      'X-App': 'cli',
-      'User-Agent': `claude-cli/${CLAUDE_CLI_VERSION} (external, cli)`
-    }
+    path,
+    method: body ? 'POST' : 'GET',
+    headers
   }, (response) => {
-    let body = '';
+    let raw = '';
     response.setEncoding('utf8');
-    response.on('data', chunk => { body += chunk; });
+    response.on('data', chunk => { raw += chunk; });
     response.on('end', () => {
-      resolve({ statusCode: response.statusCode, body });
+      resolve({ statusCode: response.statusCode, body: raw });
     });
     response.on('error', reject);
   });
 
-  req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('usage request timed out')));
+  req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('Anthropic request timed out')));
   req.on('error', reject);
-  req.end();
+  req.end(body); // a null body sends none
 });
 
 const parseBody = (raw, statusCode) => {
@@ -253,17 +297,57 @@ const getAccountUsage = async (account) => {
   if (!account || !account.id) throw new Error('account is missing an id');
 
   const token = await OAuthManager.getValidAccessToken(account.id);
-  const first = await fetchUsageBody(token);
+  const first = await anthropicRequest(token);
   if (first.statusCode === 401) {
     // The stored token looked valid but upstream disagreed; refresh once, the
     // same way the request path recovers from a stale token.
     await OAuthManager.refreshAccessToken(account.id);
     const refreshed = await OAuthManager.getValidAccessToken(account.id);
-    const second = await fetchUsageBody(refreshed);
+    const second = await anthropicRequest(refreshed);
     return parseBody(second.body, second.statusCode);
   }
 
   return parseBody(first.body, first.statusCode);
+};
+
+/**
+ * Spend one free limit reset on this account: a `cedar_ember` grant or the
+ * `juniper_tide` weekly reset. Availability comes from a fresh usage read,
+ * never the cache, so a stale page cannot name a spent grant.
+ * @param {Object} account stored account
+ * @param {'cedar_ember'|'juniper_tide'} program
+ * @returns {Promise<{resetsLeft: number|null}>}
+ */
+const consumeLimitReset = async (account, program = 'cedar_ember') => {
+  const usage = await getAccountUsage(account);
+  let payload;
+  if (program === 'juniper_tide') {
+    if (!usage.weeklyReset?.available) throw new Error('No weekly reset available for this account');
+    payload = { program };
+  } else {
+    const grantId = usage.resets?.nextGrantId;
+    if (!grantId) throw new Error('No limit resets left for this account');
+    payload = { program, grant_id: grantId, request_id: crypto.randomUUID() };
+  }
+
+  const token = await OAuthManager.getValidAccessToken(account.id);
+  // Logins store the org; only migrated legacy accounts need the lookup.
+  const orgId = account.organization_uuid
+    || (await OAuthManager.fetchAccountIdentity(token))?.organization_uuid;
+  if (!orgId) throw new Error('Could not resolve the Claude organization for this account');
+
+  const { statusCode, body } = await anthropicRequest(
+    token,
+    `/api/organizations/${encodeURIComponent(orgId)}/reset_rate_limits`,
+    payload
+  );
+  let data = null;
+  try { data = JSON.parse(body); } catch (error) { /* not JSON: the status code is the reason */ }
+
+  if (statusCode >= 200 && statusCode < 300 && data?.result === 'reset') {
+    return { resetsLeft: finiteOr(data.resets_left) };
+  }
+  throw new Error(`Limit reset not applied: ${data?.error?.message || data?.reason || data?.result || `HTTP ${statusCode}`}`);
 };
 
 /**
@@ -444,14 +528,37 @@ const snapshotCredits = (spend) => {
   };
 };
 
+// Upstream window ids a grant clears, mapped onto the usage rows' titles.
+const CLEAR_KINDS = {
+  five_hour: 'session',
+  seven_day: 'weekly_all',
+  seven_day_overage_included: 'weekly_all',
+  seven_day_opus: 'weekly_opus',
+  seven_day_sonnet: 'weekly_sonnet'
+};
+
+// The grant id stays server-side: the reset route picks the grant itself.
+const snapshotResets = (resets) => {
+  if (!resets) return null;
+  return {
+    available: resets.available,
+    expires_at: isoOrNull(resets.expiresAt),
+    clears: [...new Set(resets.clears.map(id => LIMIT_TITLES[CLEAR_KINDS[id]] || id))]
+  };
+};
+
 /**
  * @param {Object} usage normalized usage
  * @param {number} now
- * @returns {{limits: Object[], credits: Object|null}}
+ * @returns {{limits: Object[], credits: Object|null, resets: Object|null, weekly_reset: Object|null}}
  */
 const snapshotUsage = (usage, now = Date.now()) => ({
   limits: usage.limits.map(limit => snapshotLimit(limit, now)),
-  credits: snapshotCredits(usage.spend)
+  credits: snapshotCredits(usage.spend),
+  resets: snapshotResets(usage.resets),
+  weekly_reset: usage.weeklyReset
+    ? { available: usage.weeklyReset.available, next_available_at: isoOrNull(usage.weeklyReset.nextAvailableAt) }
+    : null
 });
 
 // One minute: long enough that a dashboard polling every few seconds does not
@@ -518,6 +625,7 @@ const clearUsageCache = () => {
 module.exports = {
   normalize,
   getAccountUsage,
+  consumeLimitReset,
   getAccountUsageCached,
   clearUsageCache,
   snapshotUsage,

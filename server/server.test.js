@@ -19,6 +19,7 @@ jest.mock('./Logger', () => ({
 const OAuthManager = require('./OAuthManager');
 const Telegram = require('./Telegram');
 const Usage = require('./Usage');
+const LimitWatch = require('./LimitWatch');
 const { handleRequest } = require('./server');
 
 const TEST_DIR = path.join(__dirname, '.test-server-accounts');
@@ -385,7 +386,8 @@ describe('account management routes', () => {
     for (const path of [
       '/auth/accounts/nope/disable',
       '/auth/accounts/nope/activate',
-      '/auth/accounts/nope/priority'
+      '/auth/accounts/nope/priority',
+      '/auth/accounts/nope/reset-limit'
     ]) {
       const response = await request(server()).post(path);
 
@@ -628,7 +630,7 @@ describe('GET /limits', () => {
 
   it('returns a simple JSON array of accounts with their limits', async () => {
     const account = addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
 
     const response = await request(server()).get('/limits');
 
@@ -670,7 +672,7 @@ describe('GET /limits', () => {
 
   it('marks a fully used window as exhausted', async () => {
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(100, 10));
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply(100, 10));
 
     const response = await request(server()).get('/limits');
 
@@ -683,7 +685,7 @@ describe('GET /limits', () => {
 
   it('includes a reset countdown and an ISO reset time', async () => {
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
 
     const response = await request(server()).get('/limits');
     const limit = response.body.accounts[0].limits[0];
@@ -694,7 +696,7 @@ describe('GET /limits', () => {
 
   it('reports credits only when the account reports them', async () => {
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, {
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, {
       limits: [{ kind: 'session', percent: 10, severity: 'normal' }]
     });
 
@@ -702,7 +704,7 @@ describe('GET /limits', () => {
     expect(without.body.accounts[0].credits).toBeNull();
 
     Usage.clearUsageCache();
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, {
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, {
       limits: [{ kind: 'session', percent: 10, severity: 'normal' }],
       spend: {
         enabled: true,
@@ -728,7 +730,7 @@ describe('GET /limits', () => {
     addAccount('good');
     nock('https://api.anthropic.com')
       .persist()
-      .get('/api/oauth/usage')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .reply(function () {
         const token = String(this.req.headers.authorization).replace('Bearer ', '');
         return token === 'access-bad'
@@ -750,7 +752,7 @@ describe('GET /limits', () => {
   it('does not need the proxy API key', async () => {
     process.env.PROXY_API_KEY = 'secret-key';
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
 
     const response = await request(server()).get('/limits');
 
@@ -761,7 +763,7 @@ describe('GET /limits', () => {
   it('always allows loopback, even when the allowlist names only the VPN', async () => {
     process.env.LIMITS_ALLOWLIST = '10.8.0.0/24';
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
 
     // supertest connects over 127.0.0.1: an app on this machine must work
     // without the operator having to remember to list loopback.
@@ -776,7 +778,7 @@ describe('GET /limits', () => {
     // a 200 and a wide allowlist in the refusal body.
     delete process.env.LIMITS_ALLOWLIST;
     addAccount('a');
-    const scope = nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
+    const scope = nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
 
     // Bind to this host's non-loopback address and connect to it, so the
     // server sees a real socket address outside both the VPN range and
@@ -815,7 +817,7 @@ describe('GET /limits', () => {
   it('serves the cached snapshot within the cache window', async () => {
     addAccount('a');
     const scope = nock('https://api.anthropic.com')
-      .get('/api/oauth/usage')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .once()
       .reply(200, usageReply());
 
@@ -830,8 +832,8 @@ describe('GET /limits', () => {
 
   it('forces a fresh read with ?refresh=1', async () => {
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply());
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(50, 50));
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply());
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply(50, 50));
 
     const first = await request(server()).get('/limits');
     const second = await request(server()).get('/limits').query({ refresh: 1 });
@@ -842,8 +844,8 @@ describe('GET /limits', () => {
 
   it('reads fresh on every /auth/limits call', async () => {
     addAccount('a');
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(10, 5));
-    nock('https://api.anthropic.com').get('/api/oauth/usage').reply(200, usageReply(20, 5));
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply(10, 5));
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageReply(20, 5));
 
     const first = await request(server()).get('/auth/limits');
     const second = await request(server()).get('/auth/limits');
@@ -954,7 +956,7 @@ describe('limit report routes', () => {
 
     const sent = [];
     nock('https://api.anthropic.com')
-      .get('/api/oauth/usage')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
       .reply(200, {
         limits: [{
           kind: 'session',
@@ -1240,5 +1242,171 @@ describe('telegram settings routes', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.configured).toBe(true);
+  });
+});
+
+describe('POST /auth/accounts/:id/reset-limit', () => {
+  const addAccount = (suffix, org = `org-${suffix}`) => OAuthManager.addAccount({
+    access_token: `access-${suffix}`,
+    refresh_token: `refresh-${suffix}`,
+    expires_at: Date.now() + 3600000
+  }, {
+    account_uuid: `uuid-${suffix}`,
+    organization_uuid: org,
+    email: `${suffix}@example.com`
+  });
+
+  const usageWith = (grants) => ({
+    limits: [{ kind: 'session', percent: 100, severity: 'critical', resets_at: '2026-11-24T10:00:00+00:00' }],
+    cedar_ember: { eligible: true, next_grant_id: grants[0] ? grants[0].id : null, grants }
+  });
+
+  const resetBody = (grantId) => (b) => (
+    b.program === 'cedar_ember' && b.grant_id === grantId && typeof b.request_id === 'string'
+  );
+
+  afterEach(() => {
+    Usage.clearUsageCache();
+    LimitWatch.reset();
+  });
+
+  it('spends the next grant, clears the recorded limit and re-arms alerts', async () => {
+    const a = addAccount('a');
+    OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 3600000 });
+    const weekly = { kind: 'weekly_all', scope: null, resetsAt: Date.parse('2026-11-28T01:00:00Z') };
+    LimitWatch.shouldAlert(a, weekly, Date.now());
+    expect(LimitWatch.shouldAlert(a, weekly, Date.now())).toBe(false);
+
+    const usage = nock('https://api.anthropic.com')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+      .reply(200, usageWith([{ id: 'g1', resets_left: 2, clears: ['five_hour'] }]));
+    const reset = nock('https://api.anthropic.com')
+      .matchHeader('user-agent', /\(external, cli\)$/)
+      .post('/api/organizations/org-a/reset_rate_limits', resetBody('g1'))
+      .reply(200, { result: 'reset', resets_left: 1 });
+
+    const response = await request(server()).post(`/auth/accounts/${a.id}/reset-limit`);
+
+    expect(response.status).toBe(200);
+    expect(usage.isDone()).toBe(true);
+    expect(reset.isDone()).toBe(true);
+    expect(response.body.accounts.find(x => x.id === a.id)).toMatchObject({ limited: false, limited_until: null });
+    expect(LimitWatch.shouldAlert(a, weekly, Date.now())).toBe(true);
+  });
+
+  it('looks the organization up when the account has none stored', async () => {
+    const a = addAccount('legacy', null);
+    const profile = nock('https://api.anthropic.com')
+      .get('/api/oauth/profile')
+      .reply(200, { organization: { uuid: 'org-from-profile' } });
+    const usage = nock('https://api.anthropic.com')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+      .reply(200, usageWith([{ id: 'g1', resets_left: 1 }]));
+    const reset = nock('https://api.anthropic.com')
+      .post('/api/organizations/org-from-profile/reset_rate_limits', resetBody('g1'))
+      .reply(200, { result: 'reset', resets_left: 0 });
+
+    const response = await request(server()).post(`/auth/accounts/${a.id}/reset-limit`);
+
+    expect(response.status).toBe(200);
+    expect(profile.isDone()).toBe(true);
+    expect(usage.isDone()).toBe(true);
+    expect(reset.isDone()).toBe(true);
+  });
+
+  it('refuses when no grant is left', async () => {
+    const a = addAccount('a');
+    nock('https://api.anthropic.com').get('/api/oauth/usage?cedar_ember=1&at_wall=1').reply(200, usageWith([]));
+
+    const response = await request(server()).post(`/auth/accounts/${a.id}/reset-limit`);
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'No limit resets left for this account' });
+  });
+
+  it('reports an upstream refusal and keeps the recorded limit', async () => {
+    const a = addAccount('a');
+    OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 3600000 });
+    nock('https://api.anthropic.com')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+      .reply(200, usageWith([{ id: 'g1', resets_left: 1 }]));
+    nock('https://api.anthropic.com')
+      .post('/api/organizations/org-a/reset_rate_limits')
+      .reply(200, { result: 'not_applied', reason: 'not_at_limit' });
+
+    const response = await request(server()).post(`/auth/accounts/${a.id}/reset-limit`);
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'Limit reset not applied: not_at_limit' });
+    expect(OAuthManager.getStatus().accounts[0].limited).toBe(true);
+  });
+
+  it('runs one reset at a time per account', async () => {
+    const a = addAccount('a');
+    nock('https://api.anthropic.com')
+      .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+      .delay(200)
+      .reply(200, usageWith([{ id: 'g1', resets_left: 2 }]));
+    nock('https://api.anthropic.com')
+      .post('/api/organizations/org-a/reset_rate_limits', resetBody('g1'))
+      .reply(200, { result: 'reset', resets_left: 1 });
+
+    const responses = await Promise.all([
+      request(server()).post(`/auth/accounts/${a.id}/reset-limit`),
+      request(server()).post(`/auth/accounts/${a.id}/reset-limit`)
+    ]);
+
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(responses.find(r => r.status === 409).body)
+      .toEqual({ error: 'A limit reset is already running for this account' });
+  });
+
+  it('rejects a cross-origin request', async () => {
+    const a = addAccount('a');
+
+    const response = await request(server())
+      .post(`/auth/accounts/${a.id}/reset-limit`)
+      .set('Origin', 'http://evil.example');
+
+    expect(response.status).toBe(403);
+    expect(response.body).toEqual({ error: 'Cross-origin request rejected' });
+  });
+
+  describe('weekly reset', () => {
+    const usageWeekly = (available) => ({
+      limits: [{ kind: 'session', percent: 100, severity: 'critical', resets_at: '2026-11-24T10:00:00+00:00' }],
+      juniper_tide: { eligible: true, available, next_available_at: null }
+    });
+
+    it('spends the weekly reset with only the program in the body', async () => {
+      const a = addAccount('a');
+      OAuthManager.markAccountLimited(a.id, { resetAtMs: Date.now() + 3600000 });
+      nock('https://api.anthropic.com')
+        .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+        .reply(200, usageWeekly(true));
+      const reset = nock('https://api.anthropic.com')
+        .post('/api/organizations/org-a/reset_rate_limits', b => (
+          b.program === 'juniper_tide' && Object.keys(b).length === 1
+        ))
+        .reply(200, { result: 'reset', next_available_at: '2026-12-21T01:00:00+00:00' });
+
+      const response = await request(server()).post(`/auth/accounts/${a.id}/reset-weekly`);
+
+      expect(response.status).toBe(200);
+      expect(reset.isDone()).toBe(true);
+      expect(response.body.accounts.find(x => x.id === a.id)).toMatchObject({ limited: false, limited_until: null });
+    });
+
+    it('refuses when the weekly reset is already used', async () => {
+      const a = addAccount('a');
+      nock('https://api.anthropic.com')
+        .get('/api/oauth/usage?cedar_ember=1&at_wall=1')
+        .reply(200, usageWeekly(false));
+
+      const response = await request(server()).post(`/auth/accounts/${a.id}/reset-weekly`);
+
+      expect(response.status).toBe(502);
+      expect(response.body).toEqual({ error: 'No weekly reset available for this account' });
+    });
   });
 });
